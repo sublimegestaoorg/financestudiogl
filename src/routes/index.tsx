@@ -9,6 +9,7 @@ import {
   Copy,
   CreditCard,
   Download,
+  FileSpreadsheet,
   Loader2,
   Moon,
   Pencil,
@@ -31,6 +32,7 @@ import { FixedBillsTab } from "@/components/studio/fixed-bills";
 import { PartnerDasCalculator } from "@/components/studio/partner-calculator";
 import { InstallmentFields } from "@/components/studio/installment-fields";
 import { BatchImportDialog } from "@/components/studio/batch-import";
+import { StatementImportDialog } from "@/components/studio/statement-import";
 import { StaffPayoutDialog, TeamPayoutsSection, type PayoutPrefill } from "@/components/studio/team-payouts";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -479,6 +481,7 @@ function Cash({ data, setData }: Props) {
   const [deletingTx, setDeletingTx] = useState<Tx | null>(null);
   const [paymentsOpen, setPaymentsOpen] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
+  const [statementOpen, setStatementOpen] = useState(false);
 
   const selectedMeta = entryKindMeta(f.entryKind);
   const effectivePayment = paymentMethods.includes(f.payment) ? f.payment : (paymentMethods[0] ?? "");
@@ -730,6 +733,14 @@ function Cash({ data, setData }: Props) {
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setStatementOpen(true)}
+              className="inline-flex items-center justify-center gap-1.5 rounded-md bg-primary text-primary-foreground px-3 py-1.5 text-sm font-medium hover:opacity-90 cursor-pointer"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              Ler Extrato
+            </button>
             <button type="button" onClick={() => setBatchOpen(true)} className={secondaryBtn}>
               <Upload className="h-4 w-4" />
               Importar em lote
@@ -931,6 +942,26 @@ function Cash({ data, setData }: Props) {
             return { ...d, transactions: [...d.transactions, ...created] };
           });
           toast.success(`${items.length} lançamento(s) importado(s).`);
+        }}
+      />
+      <StatementImportDialog
+        open={statementOpen}
+        onOpenChange={setStatementOpen}
+        accounts={accounts}
+        paymentMethods={paymentMethods}
+        staff={data.staff}
+        existingTransactions={data.transactions}
+        onImport={(txs) => {
+          setData((d) => {
+            const baseCount = d.transactions.length;
+            const stamp = Date.now() % 1000;
+            const created: Tx[] = txs.map((item, idx) => ({
+              ...item,
+              id: `TR-${String(baseCount + idx + 1).padStart(3, "0")}-${(stamp + idx) % 1000}`,
+            }));
+            return { ...d, transactions: [...d.transactions, ...created] };
+          });
+          toast.success(`${txs.length} lançamento(s) do extrato importado(s) no Caixa Diário.`);
         }}
       />
     </>

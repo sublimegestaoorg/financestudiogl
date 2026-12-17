@@ -26,6 +26,7 @@ export const INVOICE_STATUSES: InvoiceStatus[] = [
 
 export const DEFAULT_ACCOUNTS = [
   "Stone / Ton",
+  "Banco Inter",
   "PagBank",
   "Banco PJ",
   "Caixa Físico",
@@ -429,7 +430,7 @@ export type TxFilters = {
   dateTo?: string | undefined;
 };
 
-const normalizeSearch = (s: string) =>
+export const normalizeSearch = (s: string) =>
   s
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
