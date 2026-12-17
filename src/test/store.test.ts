@@ -2,21 +2,26 @@ import { describe, it, expect } from "vitest";
 import { toCsv } from "@/lib/export";
 import {
   DEFAULT_PAYMENT_METHODS,
+  addFixedBill,
   addPaymentMethod,
   addStaff,
   addStaffPayout,
   addStockItem,
   availableMonths,
   availableYears,
+  budgetSummary,
   buildShoppingListText,
+  deleteFixedBill,
   deletePaymentMethod,
   deleteStaff,
   deleteStaffPayout,
   deleteStockItem,
   deleteTransaction,
+  entryKindMeta,
   filterIndexedServices,
   filterStock,
   filterTransactions,
+  getFixedBills,
   getPaymentMethods,
   getServiceGoal,
   getStaffPayouts,
@@ -26,12 +31,16 @@ import {
   nextStockCode,
   normalizeData,
   parseBatchTransactions,
+  partnerDasSummary,
+  payFixedBillForMonth,
   recordStockPurchase,
   scopeDataByMonth,
   staffTransferTotals,
   summary,
   todayLocal,
+  toggleStaffContract,
   toggleTransactionPaid,
+  unpayFixedBillForMonth,
   updatePaymentMethod,
   updateService,
   updateStaff,
@@ -489,5 +498,100 @@ via Cartão Crédito
     });
     expect(getStaffPayouts(d3)[0]).toMatchObject({ kind: "Salário", periodType: "Mês", amount: 1600 });
     expect(getStaffPayouts(deleteStaffPayout(d3, payoutId))).toHaveLength(0);
+  });
+
+  it("reproduz os cálculos exatos da planilha ME/Simples Nacional (Orçamento, 30%/70%, Salão-Parceiro e Contas Fixas)", () => {
+    const mk = (id: string, date: string, entryKind: Parameters<typeof entryKindMeta>[0], description: string, amount: number) => {
+      const m = entryKindMeta(entryKind);
+      return {
+        id,
+        date,
+        type: m.type,
+        category: m.category,
+        description,
+        amount,
+        payment: "PIX",
+        status: m.type === "Saída" ? "Pago" : "Concluído",
+        account: "Stone / Ton",
+        entryKind,
+        hasInvoice: m.defaultInvoice,
+      };
+    };
+
+    const d: Data = normalizeData({
+      ...base,
+      transactions: [
+        mk("1", "2027-01-04", "Entrada - Cliente/Maquininha", "Atendimentos do dia", 1450),
+        mk("2", "2027-01-05", "Saída - Conta Fixa do Salão", "Aluguel", 1000),
+        mk("3", "2027-01-05", "Saída - Pró-labore / INSS Geisa", "Pró-labore mensal", 1621),
+        mk("4", "2027-01-06", "Saída - Repasse Parceira", "Repasse semanal", 750),
+        mk("5", "2027-01-08", "Saída - Conta Fixa do Salão", "Luz Light", 400),
+        mk("6", "2027-01-10", "Saída - Compra de Produtos (NF-e)", "Alfa Hair", 850),
+        mk("7", "2027-01-15", "Reserva - Guardar no Baú/CDB", "Reserva 30%", 2134.2),
+        mk("8", "2027-01-20", "Saída - Imposto/Taxa Maquininha", "Guia DAS", 840),
+        mk("9", "2027-01-20", "Retirada - Lucro Livre para Geisa PF", "Lucro Livre 70%", 4979.8),
+      ],
+      staff: [
+        { name: "Agatha", role: "Parceira", salary: 0, rate: 0.6, advance: 0, contractStatus: "Pendente" },
+        { name: "Lauane", role: "Parceira", salary: 0, rate: 0.6, advance: 0, contractStatus: "Pendente" },
+        { name: "Luthiely", role: "Parceira", salary: 0, rate: 0.6, advance: 0, contractStatus: "Pendente" },
+      ],
+      services: [
+        { date: "2027-01-10", staff: "Agatha", client: "C1", service: "S1", amount: 2000, rate: 0.6 },
+        { date: "2027-01-10", staff: "Lauane", client: "C2", service: "S2", amount: 1500, rate: 0.6 },
+        { date: "2027-01-10", staff: "Luthiely", client: "C3", service: "S3", amount: 1500, rate: 0.6 },
+      ],
+    });
+
+    // Aba 1: Orçamento Ideal vs Realizado (Reserva e Lucro Livre não entram em despesas operacionais)
+    const b = budgetSummary(d);
+    expect(b.netTarget).toBe(7114);
+    expect(b.netActual).toBe(-4011);
+    expect(b.reserve.target).toBeCloseTo(2134.2, 2);
+    expect(b.reserve.actual).toBeCloseTo(2134.2, 2);
+    expect(b.profitDist.target).toBeCloseTo(4979.8, 2);
+    expect(b.profitDist.actual).toBeCloseTo(4979.8, 2);
+    expect(summary(d).revenue).toBe(1450);
+    expect(summary(d).expenses).toBe(5461);
+
+    // Aba 2: Filtros por Conta e NF-e
+    expect(filterTransactions(d.transactions, { account: "Stone / Ton", hasInvoice: "Sim (NF-e / Recibo)" })).toHaveLength(6);
+
+    // Aba 3: Calculadora Salão-Parceiro (Lei 13.352/2016)
+    const das = partnerDasSummary(d);
+    expect(das.totalProduced).toBe(5000);
+    expect(das.totalPartnerShare).toBe(3000);
+    expect(das.totalSalonShare).toBe(2000);
+    expect(das.signedAbatement).toBe(0);
+    const dSigned = toggleStaffContract(d, "Agatha");
+    expect(partnerDasSummary(dSigned).signedAbatement).toBe(1200);
+
+    // Aba 3: Checklist de Contas Fixas
+    const dWithBill = addFixedBill(dSigned, {
+      name: "Seguro Espaço",
+      dueDay: 18,
+      expectedAmount: 180,
+      notes: "Mensal",
+      entryKind: "Saída - Conta Fixa do Salão",
+      defaultAccount: "Stone / Ton",
+      defaultInvoice: "Sim (NF-e / Recibo)",
+    });
+    const addedBill = getFixedBills(dWithBill).find((x) => x.name === "Seguro Espaço");
+    expect(addedBill).toBeDefined();
+    const dPaid = payFixedBillForMonth(dWithBill, {
+      billId: addedBill?.id ?? "",
+      yearMonth: "2027-01",
+      amount: 180,
+      date: "2027-01-18",
+      account: "Stone / Ton",
+      payment: "PIX",
+      hasInvoice: "Sim (NF-e / Recibo)",
+      syncCash: true,
+    });
+    expect(getFixedBills(dPaid).find((x) => x.id === addedBill?.id)?.paymentsByMonth?.["2027-01"]?.amount).toBe(180);
+    expect(dPaid.transactions).toHaveLength(10);
+    const dUnpaid = unpayFixedBillForMonth(dPaid, addedBill?.id ?? "", "2027-01");
+    expect(getFixedBills(dUnpaid).find((x) => x.id === addedBill?.id)?.paymentsByMonth?.["2027-01"]).toBeUndefined();
+    expect(getFixedBills(deleteFixedBill(dUnpaid, addedBill?.id ?? "")).some((x) => x.name === "Seguro Espaço")).toBe(false);
   });
 });

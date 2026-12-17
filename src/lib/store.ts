@@ -2,11 +2,64 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import seed from "@/data/seed.json";
 import { supabase } from "@/integrations/supabase/client";
 
-export type Tx = { id: string; date: string; type: "Entrada" | "Saída"; category: string; description: string; amount: number; payment: string; status: string; installmentMonthsRemaining?: number };
+export const STUDIO_CNPJ = "34.384.733/0001-99";
+
+export const CASH_ENTRY_KINDS = [
+  "Entrada - Cliente/Maquininha",
+  "Saída - Repasse Parceira",
+  "Saída - Imposto/Taxa Maquininha",
+  "Saída - Conta Fixa do Salão",
+  "Saída - Compra de Produtos (NF-e)",
+  "Saída - Pró-labore / INSS Geisa",
+  "Reserva - Guardar no Baú/CDB",
+  "Retirada - Lucro Livre para Geisa PF",
+  "Neutro - Transferência Interna / Aporte",
+] as const;
+
+export type CashEntryKind = (typeof CASH_ENTRY_KINDS)[number];
+export type InvoiceStatus = "Sim (NF-e / Recibo)" | "Não se aplica" | "Pendente NF-e";
+export const INVOICE_STATUSES: InvoiceStatus[] = [
+  "Sim (NF-e / Recibo)",
+  "Não se aplica",
+  "Pendente NF-e",
+];
+
+export const DEFAULT_ACCOUNTS = [
+  "Stone / Ton",
+  "PagBank",
+  "Banco PJ",
+  "Caixa Físico",
+];
+
+export type TxType = "Entrada" | "Saída" | "Reserva" | "Neutro";
+
+export type Tx = {
+  id: string;
+  date: string;
+  type: TxType;
+  category: string;
+  description: string;
+  amount: number;
+  payment: string;
+  status: string;
+  installmentMonthsRemaining?: number;
+  account?: string;
+  entryKind?: CashEntryKind;
+  hasInvoice?: InvoiceStatus;
+};
+
 export type Item = { code: string; name: string; category: string; min: number; qty: number; cost: number };
 export type Service = { date: string; staff: string; client: string; service: string; amount: number; rate: number };
 export type Withdrawal = { id: string; date: string; description: string; amount: number; payment: string };
-export type Staff = { name: string; role: string; salary: number; rate: number; advance: number };
+export type Staff = {
+  name: string;
+  role: string;
+  salary: number;
+  rate: number;
+  advance: number;
+  contractStatus?: "Assinado" | "Pendente";
+  isPartner?: boolean;
+};
 export type PayoutKind = "Comissão" | "Salário" | "Comissão + Salário" | "Adiantamento";
 export type PayoutPeriodType = "Semana" | "Mês";
 export type StaffPayout = {
@@ -22,6 +75,37 @@ export type StaffPayout = {
   payment: string;
   notes?: string;
 };
+
+export type BudgetTargets = {
+  revenue: number;
+  partnerTransfer: number;
+  taxesAndFees: number;
+  fixedCosts: number;
+  productsNfe: number;
+  proLaboreInss: number;
+  reserveRate: number;
+  profitDistRate: number;
+  dasRate: number;
+};
+
+export type FixedBillPayment = {
+  amount: number;
+  date: string;
+  txId?: string;
+};
+
+export type FixedBill = {
+  id: string;
+  name: string;
+  dueDay: number;
+  expectedAmount: number;
+  notes: string;
+  entryKind: CashEntryKind;
+  defaultAccount: string;
+  defaultInvoice: InvoiceStatus;
+  paymentsByMonth?: Record<string, FixedBillPayment>;
+};
+
 export type Data = {
   transactions: Tx[];
   stock: Item[];
@@ -32,9 +116,98 @@ export type Data = {
   safeRate: number;
   serviceGoal?: number;
   paymentMethods?: string[];
+  accounts?: string[];
+  budgetTargets?: BudgetTargets;
+  fixedBills?: FixedBill[];
+  cnpj?: string;
 };
 
-export const DEFAULT_SERVICE_GOAL = 12000;
+export const DEFAULT_SERVICE_GOAL = 17000;
+
+export const DEFAULT_BUDGET_TARGETS: BudgetTargets = {
+  revenue: 17000,
+  partnerTransfer: 3000,
+  taxesAndFees: 1265,
+  fixedCosts: 2000,
+  productsNfe: 2000,
+  proLaboreInss: 1621,
+  reserveRate: 0.3,
+  profitDistRate: 0.7,
+  dasRate: 0.06,
+};
+
+export const DEFAULT_FIXED_BILLS: FixedBill[] = [
+  {
+    id: "CF-001",
+    name: "Aluguel do Estúdio (Banco de Areia)",
+    dueDay: 5,
+    expectedAmount: 1000,
+    notes: "Pagar direto da conta PJ Stone/Ton",
+    entryKind: "Saída - Conta Fixa do Salão",
+    defaultAccount: "Stone / Ton",
+    defaultInvoice: "Sim (NF-e / Recibo)",
+  },
+  {
+    id: "CF-002",
+    name: "Pró-labore da Geisa Lorena",
+    dueDay: 5,
+    expectedAmount: 1442.69,
+    notes: "Transferir para conta PF da Geisa (líquido após INSS)",
+    entryKind: "Saída - Pró-labore / INSS Geisa",
+    defaultAccount: "Stone / Ton",
+    defaultInvoice: "Sim (NF-e / Recibo)",
+  },
+  {
+    id: "CF-003",
+    name: "Energia Elétrica (Light)",
+    dueDay: 10,
+    expectedAmount: 400,
+    notes: "Média mensal informada",
+    entryKind: "Saída - Conta Fixa do Salão",
+    defaultAccount: "Stone / Ton",
+    defaultInvoice: "Sim (NF-e / Recibo)",
+  },
+  {
+    id: "CF-004",
+    name: "Água (Águas do Rio) + Internet (Claro/Fale Net)",
+    dueDay: 12,
+    expectedAmount: 250,
+    notes: "Contas de consumo do espaço",
+    entryKind: "Saída - Conta Fixa do Salão",
+    defaultAccount: "Stone / Ton",
+    defaultInvoice: "Sim (NF-e / Recibo)",
+  },
+  {
+    id: "CF-005",
+    name: "Honorários Contador ME",
+    dueDay: 15,
+    expectedAmount: 350,
+    notes: "Escrituração + fechamento Balanço/DRE",
+    entryKind: "Saída - Conta Fixa do Salão",
+    defaultAccount: "Stone / Ton",
+    defaultInvoice: "Sim (NF-e / Recibo)",
+  },
+  {
+    id: "CF-006",
+    name: "Guia DAS (Simples Nacional) + INSS Pró-labore",
+    dueDay: 20,
+    expectedAmount: 1018.31,
+    notes: "R$ 840,00 DAS + R$ 178,31 INSS",
+    entryKind: "Saída - Imposto/Taxa Maquininha",
+    defaultAccount: "Stone / Ton",
+    defaultInvoice: "Sim (NF-e / Recibo)",
+  },
+  {
+    id: "CF-007",
+    name: "Distribuição de Lucros Livre (Geisa PF)",
+    dueDay: 20,
+    expectedAmount: 4979.8,
+    notes: "Transferir somente após pagar as guias acima (isento de IR)",
+    entryKind: "Retirada - Lucro Livre para Geisa PF",
+    defaultAccount: "Stone / Ton",
+    defaultInvoice: "Não se aplica",
+  },
+];
 
 export const DEFAULT_PAYMENT_METHODS = [
   "PIX",
@@ -45,20 +218,93 @@ export const DEFAULT_PAYMENT_METHODS = [
   "PIX Transferência",
 ];
 
+export function entryKindMeta(kind: CashEntryKind): {
+  type: TxType;
+  category: string;
+  effectLabel: "+ ENTRADA" | "- SAÍDA" | "RESERVA / NEUTRO";
+  defaultInvoice: InvoiceStatus;
+} {
+  switch (kind) {
+    case "Entrada - Cliente/Maquininha":
+      return { type: "Entrada", category: "Serviços", effectLabel: "+ ENTRADA", defaultInvoice: "Não se aplica" };
+    case "Saída - Repasse Parceira":
+      return { type: "Saída", category: "Comissão", effectLabel: "- SAÍDA", defaultInvoice: "Sim (NF-e / Recibo)" };
+    case "Saída - Imposto/Taxa Maquininha":
+      return { type: "Saída", category: "Impostos/Taxas", effectLabel: "- SAÍDA", defaultInvoice: "Sim (NF-e / Recibo)" };
+    case "Saída - Conta Fixa do Salão":
+      return { type: "Saída", category: "Despesas Fixas", effectLabel: "- SAÍDA", defaultInvoice: "Sim (NF-e / Recibo)" };
+    case "Saída - Compra de Produtos (NF-e)":
+      return { type: "Saída", category: "Insumos/Produtos", effectLabel: "- SAÍDA", defaultInvoice: "Sim (NF-e / Recibo)" };
+    case "Saída - Pró-labore / INSS Geisa":
+      return { type: "Saída", category: "Pró-Labore", effectLabel: "- SAÍDA", defaultInvoice: "Sim (NF-e / Recibo)" };
+    case "Reserva - Guardar no Baú/CDB":
+      return { type: "Reserva", category: "Reserva PJ", effectLabel: "RESERVA / NEUTRO", defaultInvoice: "Não se aplica" };
+    case "Retirada - Lucro Livre para Geisa PF":
+      return { type: "Reserva", category: "Distribuição de Lucros", effectLabel: "RESERVA / NEUTRO", defaultInvoice: "Não se aplica" };
+    case "Neutro - Transferência Interna / Aporte":
+      return { type: "Neutro", category: "Transferência Interna", effectLabel: "RESERVA / NEUTRO", defaultInvoice: "Não se aplica" };
+  }
+}
+
+export function resolveEntryKind(t: Tx): CashEntryKind {
+  if (t.entryKind) return t.entryKind;
+  if (t.type === "Entrada") return "Entrada - Cliente/Maquininha";
+  if (t.type === "Reserva") {
+    return t.category === "Distribuição de Lucros"
+      ? "Retirada - Lucro Livre para Geisa PF"
+      : "Reserva - Guardar no Baú/CDB";
+  }
+  if (t.type === "Neutro") return "Neutro - Transferência Interna / Aporte";
+  const cat = t.category.toLowerCase();
+  if (cat.includes("comiss") || cat.includes("repasse") || cat.includes("parceir")) {
+    return "Saída - Repasse Parceira";
+  }
+  if (cat.includes("impost") || cat.includes("taxa") || cat.includes("das")) {
+    return "Saída - Imposto/Taxa Maquininha";
+  }
+  if (cat.includes("insumo") || cat.includes("produto") || cat.includes("cosm")) {
+    return "Saída - Compra de Produtos (NF-e)";
+  }
+  if (cat.includes("pró-labore") || cat.includes("pro-labore") || cat.includes("inss")) {
+    return "Saída - Pró-labore / INSS Geisa";
+  }
+  return "Saída - Conta Fixa do Salão";
+}
+
 const initial: Data = {
-  ...(seed as Omit<Data, "staff" | "payouts" | "safeRate" | "serviceGoal" | "paymentMethods">),
+  ...(seed as Omit<
+    Data,
+    "staff" | "payouts" | "safeRate" | "serviceGoal" | "paymentMethods" | "accounts" | "budgetTargets" | "fixedBills" | "cnpj"
+  >),
   staff: [
-    { name: "Camila Silva", role: "Cabeleireira & Colorista", salary: 1800, rate: 0.25, advance: 200 },
-    { name: "Larissa Santos", role: "Manicure & Nail Designer", salary: 1500, rate: 0.3, advance: 150 },
+    { name: "Agatha", role: "Profissional Parceira", salary: 0, rate: 0.6, advance: 0, contractStatus: "Pendente", isPartner: true },
+    { name: "Lauane", role: "Profissional Parceira", salary: 0, rate: 0.6, advance: 0, contractStatus: "Pendente", isPartner: true },
+    { name: "Luthiely", role: "Profissional Parceira", salary: 0, rate: 0.6, advance: 0, contractStatus: "Pendente", isPartner: true },
   ],
   payouts: [],
-  safeRate: 0.5,
+  safeRate: 0.7,
   serviceGoal: DEFAULT_SERVICE_GOAL,
   paymentMethods: DEFAULT_PAYMENT_METHODS,
+  accounts: DEFAULT_ACCOUNTS,
+  budgetTargets: DEFAULT_BUDGET_TARGETS,
+  fixedBills: DEFAULT_FIXED_BILLS,
+  cnpj: STUDIO_CNPJ,
 };
 
 export function getPaymentMethods(d: Data): string[] {
   return Array.isArray(d.paymentMethods) ? d.paymentMethods : DEFAULT_PAYMENT_METHODS;
+}
+
+export function getAccounts(d: Data): string[] {
+  return Array.isArray(d.accounts) && d.accounts.length > 0 ? d.accounts : DEFAULT_ACCOUNTS;
+}
+
+export function getBudgetTargets(d: Data): BudgetTargets {
+  return { ...DEFAULT_BUDGET_TARGETS, ...(d.budgetTargets ?? {}) };
+}
+
+export function getFixedBills(d: Data): FixedBill[] {
+  return Array.isArray(d.fixedBills) ? d.fixedBills : DEFAULT_FIXED_BILLS;
 }
 
 export function getStaffPayouts(d: Data): StaffPayout[] {
@@ -66,7 +312,9 @@ export function getStaffPayouts(d: Data): StaffPayout[] {
 }
 
 export function getServiceGoal(d: Data): number {
-  return typeof d.serviceGoal === "number" && d.serviceGoal > 0 ? d.serviceGoal : DEFAULT_SERVICE_GOAL;
+  return typeof d.serviceGoal === "number" && d.serviceGoal > 0
+    ? d.serviceGoal
+    : getBudgetTargets(d).revenue;
 }
 
 export function normalizeData(raw: Partial<Data> | null | undefined): Data {
@@ -77,8 +325,15 @@ export function normalizeData(raw: Partial<Data> | null | undefined): Data {
   const staff = Array.isArray(raw?.staff) ? raw.staff : initial.staff;
   const payouts = Array.isArray(raw?.payouts) ? raw.payouts : [];
   const safeRate = typeof raw?.safeRate === "number" ? raw.safeRate : initial.safeRate;
+  const budgetTargets: BudgetTargets = { ...DEFAULT_BUDGET_TARGETS, ...(raw?.budgetTargets ?? {}) };
   const serviceGoal =
-    typeof raw?.serviceGoal === "number" && raw.serviceGoal > 0 ? raw.serviceGoal : DEFAULT_SERVICE_GOAL;
+    typeof raw?.serviceGoal === "number" && raw.serviceGoal > 0 ? raw.serviceGoal : budgetTargets.revenue;
+  const fixedBills = Array.isArray(raw?.fixedBills) ? raw.fixedBills : DEFAULT_FIXED_BILLS;
+  const accounts =
+    Array.isArray(raw?.accounts) && raw.accounts.length > 0
+      ? raw.accounts.map((a) => a.trim()).filter(Boolean)
+      : DEFAULT_ACCOUNTS;
+  const cnpj = typeof raw?.cnpj === "string" && raw.cnpj.trim() ? raw.cnpj.trim() : STUDIO_CNPJ;
   let paymentMethods: string[];
   if (Array.isArray(raw?.paymentMethods)) {
     paymentMethods = raw.paymentMethods.map((m) => m.trim()).filter(Boolean);
@@ -97,7 +352,21 @@ export function normalizeData(raw: Partial<Data> | null | undefined): Data {
       }
     }
   }
-  return { transactions, stock, services, withdrawals, staff, payouts, safeRate, serviceGoal, paymentMethods };
+  return {
+    transactions,
+    stock,
+    services,
+    withdrawals,
+    staff,
+    payouts,
+    safeRate,
+    serviceGoal,
+    paymentMethods,
+    accounts,
+    budgetTargets,
+    fixedBills,
+    cnpj,
+  };
 }
 
 export function installmentDetails(parcelled: boolean, months: string): Pick<Tx, "installmentMonthsRemaining"> {
@@ -148,9 +417,12 @@ export function updateWithdrawal(d: Data, id: string, updated: Omit<Withdrawal, 
 
 export type TxFilters = {
   query?: string | undefined;
-  type?: "Todos" | Tx["type"] | undefined;
+  type?: "Todos" | TxType | undefined;
   category?: string | undefined;
   payment?: string | undefined;
+  account?: string | undefined;
+  hasInvoice?: string | undefined;
+  entryKind?: string | undefined;
   status?: string | undefined;
   onlyInstallments?: boolean | undefined;
   dateFrom?: string | undefined;
@@ -168,6 +440,9 @@ export function filterTransactions(transactions: Tx[], filters: TxFilters): Tx[]
   const type = filters.type && filters.type !== "Todos" ? filters.type : "";
   const category = filters.category && filters.category !== "Todas" ? filters.category : "";
   const payment = filters.payment && filters.payment !== "Todas" ? filters.payment : "";
+  const account = filters.account && filters.account !== "Todas" ? filters.account : "";
+  const hasInvoice = filters.hasInvoice && filters.hasInvoice !== "Todos" ? filters.hasInvoice : "";
+  const entryKind = filters.entryKind && filters.entryKind !== "Todos" ? filters.entryKind : "";
   const status = filters.status && filters.status !== "Todos" ? filters.status : "";
   const onlyInstallments = Boolean(filters.onlyInstallments);
   const dateFrom = filters.dateFrom?.trim() ?? "";
@@ -178,13 +453,16 @@ export function filterTransactions(transactions: Tx[], filters: TxFilters): Tx[]
       if (type && t.type !== type) return false;
       if (category && t.category !== category) return false;
       if (payment && t.payment !== payment) return false;
+      if (account && (t.account || "Stone / Ton") !== account) return false;
+      if (hasInvoice && (t.hasInvoice || "Não se aplica") !== hasInvoice) return false;
+      if (entryKind && resolveEntryKind(t) !== entryKind) return false;
       if (status && t.status !== status) return false;
       if (onlyInstallments && !t.installmentMonthsRemaining) return false;
       if (dateFrom && t.date < dateFrom) return false;
       if (dateTo && t.date > dateTo) return false;
       if (q) {
         const haystack = normalizeSearch(
-          `${t.description} ${t.category} ${t.payment} ${t.status} ${t.date} ${fdate(t.date)} ${t.amount} ${brl(t.amount)}`,
+          `${t.description} ${t.category} ${t.payment} ${t.account ?? ""} ${resolveEntryKind(t)} ${t.hasInvoice ?? ""} ${t.status} ${t.date} ${fdate(t.date)} ${t.amount} ${brl(t.amount)}`,
         );
         if (!haystack.includes(q)) return false;
       }
@@ -491,6 +769,9 @@ export function recordStockPurchase(
         amount: total,
         payment: params.payment,
         status: "Pago",
+        account: "Stone / Ton",
+        entryKind: "Saída - Compra de Produtos (NF-e)",
+        hasInvoice: "Sim (NF-e / Recibo)",
       },
     ],
   };
@@ -503,6 +784,8 @@ export function addStaff(d: Data, member: Staff): Data {
     salary: Math.max(0, Number(member.salary) || 0),
     rate: Math.min(1, Math.max(0, Number(member.rate) || 0)),
     advance: Math.max(0, Number(member.advance) || 0),
+    ...(member.contractStatus ? { contractStatus: member.contractStatus } : {}),
+    ...(typeof member.isPartner === "boolean" ? { isPartner: member.isPartner } : {}),
   };
   return { ...d, staff: [...d.staff, next] };
 }
@@ -515,6 +798,8 @@ export function updateStaff(d: Data, originalName: string, updated: Staff): Data
     salary: Math.max(0, Number(updated.salary) || 0),
     rate: Math.min(1, Math.max(0, Number(updated.rate) || 0)),
     advance: Math.max(0, Number(updated.advance) || 0),
+    ...(updated.contractStatus ? { contractStatus: updated.contractStatus } : {}),
+    ...(typeof updated.isPartner === "boolean" ? { isPartner: updated.isPartner } : {}),
   };
   return {
     ...d,
@@ -527,6 +812,17 @@ export function updateStaff(d: Data, originalName: string, updated: Staff): Data
       nextName !== originalName
         ? getStaffPayouts(d).map((p) => (p.staff === originalName ? { ...p, staff: nextName } : p))
         : getStaffPayouts(d),
+  };
+}
+
+export function toggleStaffContract(d: Data, name: string): Data {
+  return {
+    ...d,
+    staff: d.staff.map((s) =>
+      s.name === name
+        ? { ...s, contractStatus: s.contractStatus === "Assinado" ? "Pendente" : "Assinado" }
+        : s,
+    ),
   };
 }
 
@@ -573,6 +869,9 @@ export function addStaffPayout(
         amount: entry.amount,
         payment: entry.payment,
         status: "Pago",
+        account: "Stone / Ton",
+        entryKind: entry.kind === "Salário" ? "Saída - Conta Fixa do Salão" : "Saída - Repasse Parceira",
+        hasInvoice: "Sim (NF-e / Recibo)",
       },
     ],
   };
@@ -759,6 +1058,304 @@ export function staffTransferTotals(staffName: string, net: number, payouts: Sta
   const paidTotal = mine.reduce((a, p) => a + p.amount, 0);
   const remaining = Math.max(0, Number((net - paidTotal).toFixed(2)));
   return { paidCommission, paidSalary, paidTotal, remaining, count: mine.length };
+}
+
+export function addFixedBill(d: Data, bill: Omit<FixedBill, "id">): Data {
+  const current = getFixedBills(d);
+  const next: FixedBill = {
+    ...bill,
+    id: `CF-${String(current.length + 1).padStart(3, "0")}-${Date.now() % 1000}`,
+    name: bill.name.trim(),
+    dueDay: Math.min(31, Math.max(1, Math.floor(bill.dueDay) || 1)),
+    expectedAmount: Math.max(0, Number(bill.expectedAmount) || 0),
+    notes: bill.notes.trim(),
+  };
+  return { ...d, fixedBills: [...current, next] };
+}
+
+export function updateFixedBill(d: Data, id: string, updated: Omit<FixedBill, "id" | "paymentsByMonth">): Data {
+  return {
+    ...d,
+    fixedBills: getFixedBills(d).map((b) =>
+      b.id === id
+        ? {
+            ...b,
+            ...updated,
+            name: updated.name.trim(),
+            dueDay: Math.min(31, Math.max(1, Math.floor(updated.dueDay) || 1)),
+            expectedAmount: Math.max(0, Number(updated.expectedAmount) || 0),
+            notes: updated.notes.trim(),
+          }
+        : b,
+    ),
+  };
+}
+
+export function deleteFixedBill(d: Data, id: string): Data {
+  return { ...d, fixedBills: getFixedBills(d).filter((b) => b.id !== id) };
+}
+
+export function payFixedBillForMonth(
+  d: Data,
+  params: {
+    billId: string;
+    yearMonth: string;
+    amount: number;
+    date: string;
+    account: string;
+    payment: string;
+    hasInvoice: InvoiceStatus;
+    syncCash: boolean;
+  },
+): Data {
+  const bill = getFixedBills(d).find((b) => b.id === params.billId);
+  if (!bill) return d;
+  const amount = Math.max(0, Number(params.amount) || 0);
+  const meta = entryKindMeta(bill.entryKind);
+  let nextTransactions = d.transactions;
+  let txId: string | undefined;
+  if (params.syncCash && amount > 0) {
+    txId = `TR-${String(d.transactions.length + 1).padStart(3, "0")}-${Date.now() % 1000}`;
+    nextTransactions = [
+      ...d.transactions,
+      {
+        id: txId,
+        date: params.date,
+        type: meta.type,
+        category: meta.category,
+        description: bill.name,
+        amount,
+        payment: params.payment,
+        status: meta.type === "Saída" ? "Pago" : "Concluído",
+        account: params.account,
+        entryKind: bill.entryKind,
+        hasInvoice: params.hasInvoice,
+      },
+    ];
+  }
+  const paymentRecord: FixedBillPayment = {
+    amount,
+    date: params.date,
+    ...(txId ? { txId } : {}),
+  };
+  return {
+    ...d,
+    transactions: nextTransactions,
+    fixedBills: getFixedBills(d).map((b) =>
+      b.id === params.billId
+        ? {
+            ...b,
+            paymentsByMonth: {
+              ...(b.paymentsByMonth ?? {}),
+              [params.yearMonth]: paymentRecord,
+            },
+          }
+        : b,
+    ),
+  };
+}
+
+export function unpayFixedBillForMonth(d: Data, billId: string, yearMonth: string): Data {
+  return {
+    ...d,
+    fixedBills: getFixedBills(d).map((b) => {
+      if (b.id !== billId || !b.paymentsByMonth) return b;
+      const copy = { ...b.paymentsByMonth };
+      delete copy[yearMonth];
+      return { ...b, paymentsByMonth: copy };
+    }),
+  };
+}
+
+export type BudgetLine = {
+  key: string;
+  label: string;
+  sign: "+" | "-" | "=";
+  target: number;
+  actual: number;
+  diff: number;
+  pctOfRevenue: number;
+  rule: string;
+};
+
+export function budgetSummary(d: Data) {
+  const targets = getBudgetTargets(d);
+  const active = d.transactions.filter((t) => t.status !== "Cancelado");
+  const sumKind = (kind: CashEntryKind) =>
+    active.filter((t) => resolveEntryKind(t) === kind).reduce((a, t) => a + t.amount, 0);
+
+  const revenue = sumKind("Entrada - Cliente/Maquininha");
+  const partnerTransfer = sumKind("Saída - Repasse Parceira");
+  const taxesAndFees = sumKind("Saída - Imposto/Taxa Maquininha");
+  const fixedCosts = sumKind("Saída - Conta Fixa do Salão");
+  const productsNfe = sumKind("Saída - Compra de Produtos (NF-e)");
+  const proLaboreInss = sumKind("Saída - Pró-labore / INSS Geisa");
+
+  const totalOutTarget =
+    targets.partnerTransfer +
+    targets.taxesAndFees +
+    targets.fixedCosts +
+    targets.productsNfe +
+    targets.proLaboreInss;
+  const totalOutActual =
+    partnerTransfer + taxesAndFees + fixedCosts + productsNfe + proLaboreInss;
+
+  const netTarget = targets.revenue - totalOutTarget;
+  const netActual = revenue - totalOutActual;
+
+  const pctRev = (v: number) => (revenue > 0 ? v / revenue : 0);
+
+  const lines: BudgetLine[] = [
+    {
+      key: "revenue",
+      label: "(+) Faturamento Bruto do Salão",
+      sign: "+",
+      target: targets.revenue,
+      actual: revenue,
+      diff: revenue - targets.revenue,
+      pctOfRevenue: revenue > 0 ? 1 : 0,
+      rule: "Tudo que entra de clientes (Pix maquininha, cartão, dinheiro)",
+    },
+    {
+      key: "partnerTransfer",
+      label: "(-) Repasse Profissionais Parceiras",
+      sign: "-",
+      target: targets.partnerTransfer,
+      actual: partnerTransfer,
+      diff: targets.partnerTransfer - partnerTransfer,
+      pctOfRevenue: pctRev(partnerTransfer),
+      rule: "Cota das parceiras (Lei do Salão-Parceiro; abate do imposto DAS)",
+    },
+    {
+      key: "taxesAndFees",
+      label: "(-) Impostos e Taxas (DAS + Stone/Ton)",
+      sign: "-",
+      target: targets.taxesAndFees,
+      actual: taxesAndFees,
+      diff: targets.taxesAndFees - taxesAndFees,
+      pctOfRevenue: pctRev(taxesAndFees),
+      rule: "DAS Simples Nacional (dia 20) + taxas de cartão",
+    },
+    {
+      key: "fixedCosts",
+      label: "(-) Contas Fixas (Aluguel, Luz, Água, Contador)",
+      sign: "-",
+      target: targets.fixedCosts,
+      actual: fixedCosts,
+      diff: targets.fixedCosts - fixedCosts,
+      pctOfRevenue: pctRev(fixedCosts),
+      rule: "Aluguel + Light + Água/Internet + Contador + despesas do espaço",
+    },
+    {
+      key: "productsNfe",
+      label: "(-) Produtos e Cosméticos (Com Nota Fiscal)",
+      sign: "-",
+      target: targets.productsNfe,
+      actual: productsNfe,
+      diff: targets.productsNfe - productsNfe,
+      pctOfRevenue: pctRev(productsNfe),
+      rule: "Insumos e cosméticos — sempre exigir NF-e no CNPJ",
+    },
+    {
+      key: "proLaboreInss",
+      label: "(-) Pró-labore da Geisa + INSS (Dia 05)",
+      sign: "-",
+      target: targets.proLaboreInss,
+      actual: proLaboreInss,
+      diff: targets.proLaboreInss - proLaboreInss,
+      pctOfRevenue: pctRev(proLaboreInss),
+      rule: "Salário fixo da titular (líquido + INSS)",
+    },
+  ];
+
+  const surplusLine: BudgetLine = {
+    key: "surplus",
+    label: "(=) SOBRA LÍQUIDA DO SALÃO",
+    sign: "=",
+    target: netTarget,
+    actual: netActual,
+    diff: netActual - netTarget,
+    pctOfRevenue: pctRev(netActual),
+    rule: "Lucro real que sobrou após pagar TODAS as contas do mês",
+  };
+
+  const reserveTarget = Math.max(0, netTarget * targets.reserveRate);
+  const profitDistTarget = Math.max(0, netTarget * targets.profitDistRate);
+  const reserveActual = sumKind("Reserva - Guardar no Baú/CDB");
+  const profitDistActual = sumKind("Retirada - Lucro Livre para Geisa PF");
+  const neutralActual = sumKind("Neutro - Transferência Interna / Aporte");
+
+  const pctNet = (v: number) => (netActual !== 0 ? v / netActual : 0);
+
+  return {
+    targets,
+    lines,
+    surplusLine,
+    revenue,
+    totalOutTarget,
+    totalOutActual,
+    netTarget,
+    netActual,
+    reserve: {
+      target: reserveTarget,
+      actual: reserveActual,
+      diff: reserveActual - reserveTarget,
+      pctOfSurplus: pctNet(reserveActual),
+      recommendedFromActual: Math.max(0, netActual * targets.reserveRate),
+    },
+    profitDist: {
+      target: profitDistTarget,
+      actual: profitDistActual,
+      diff: profitDistActual - profitDistTarget,
+      pctOfSurplus: pctNet(profitDistActual),
+      recommendedFromActual: Math.max(0, netActual * targets.profitDistRate),
+    },
+    neutral: {
+      actual: neutralActual,
+    },
+  };
+}
+
+export function partnerDasSummary(d: Data) {
+  const dasRate = getBudgetTargets(d).dasRate;
+  const rows = d.staff.map((s) => {
+    const produced = d.services
+      .filter((v) => v.staff === s.name)
+      .reduce((acc, v) => acc + v.amount, 0);
+    const partnerShare = d.services
+      .filter((v) => v.staff === s.name)
+      .reduce((acc, v) => acc + v.amount * v.rate, 0);
+    const salonShare = Math.max(0, produced - partnerShare);
+    const contractStatus = s.contractStatus ?? "Pendente";
+    return {
+      name: s.name,
+      role: s.role,
+      rate: s.rate,
+      produced,
+      partnerShare,
+      salonShare,
+      contractStatus,
+      estimatedDasSaved: partnerShare * dasRate,
+    };
+  });
+  const totalProduced = rows.reduce((a, r) => a + r.produced, 0);
+  const totalPartnerShare = rows.reduce((a, r) => a + r.partnerShare, 0);
+  const totalSalonShare = rows.reduce((a, r) => a + r.salonShare, 0);
+  const signedAbatement = rows
+    .filter((r) => r.contractStatus === "Assinado")
+    .reduce((a, r) => a + r.partnerShare, 0);
+  const pendingContracts = rows.filter((r) => r.contractStatus !== "Assinado").length;
+  return {
+    rows,
+    totalProduced,
+    totalPartnerShare,
+    totalSalonShare,
+    signedAbatement,
+    potentialDasSaved: totalPartnerShare * dasRate,
+    signedDasSaved: signedAbatement * dasRate,
+    pendingContracts,
+    dasRate,
+  };
 }
 
 export function addPaymentMethod(d: Data, name: string): Data {

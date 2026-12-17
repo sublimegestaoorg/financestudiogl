@@ -19,7 +19,24 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { brl, installmentDetails, nextStockCode, todayLocal, type Item, type Service, type Staff, type Tx, type Withdrawal } from "@/lib/store";
+import {
+  CASH_ENTRY_KINDS,
+  DEFAULT_ACCOUNTS,
+  INVOICE_STATUSES,
+  brl,
+  entryKindMeta,
+  installmentDetails,
+  nextStockCode,
+  resolveEntryKind,
+  todayLocal,
+  type CashEntryKind,
+  type InvoiceStatus,
+  type Item,
+  type Service,
+  type Staff,
+  type Tx,
+  type Withdrawal,
+} from "@/lib/store";
 import { InstallmentFields } from "@/components/studio/installment-fields";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -29,6 +46,7 @@ export const TX_CATEGORIES = [
   "Venda Produtos",
   "Insumos/Produtos",
   "Despesas Fixas",
+  "Impostos/Taxas",
   "Infraestrutura",
   "Marketing",
   "Comissão",
@@ -36,6 +54,9 @@ export const TX_CATEGORIES = [
   "Alimentação",
   "Transporte",
   "Investimento",
+  "Reserva PJ",
+  "Distribuição de Lucros",
+  "Transferência Interna",
 ];
 
 export const TX_STATUSES = ["Concluído", "Pago", "Pendente", "Cancelado"];
@@ -98,17 +119,22 @@ export function TransactionEditDialog({
   open,
   onOpenChange,
   paymentMethods,
+  accounts = DEFAULT_ACCOUNTS,
   onSave,
 }: {
   tx: Tx | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   paymentMethods: string[];
+  accounts?: string[];
   onSave: (id: string, updated: Omit<Tx, "id">) => void;
 }) {
   const [date, setDate] = useState("");
+  const [entryKind, setEntryKind] = useState<CashEntryKind>("Entrada - Cliente/Maquininha");
   const [type, setType] = useState<Tx["type"]>("Entrada");
   const [category, setCategory] = useState("Serviços");
+  const [account, setAccount] = useState(DEFAULT_ACCOUNTS[0] ?? "Stone / Ton");
+  const [hasInvoice, setHasInvoice] = useState<InvoiceStatus>("Não se aplica");
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [payment, setPayment] = useState("");
@@ -119,8 +145,11 @@ export function TransactionEditDialog({
   useEffect(() => {
     if (open && tx) {
       setDate(tx.date);
+      setEntryKind(resolveEntryKind(tx));
       setType(tx.type);
       setCategory(tx.category);
+      setAccount(tx.account || accounts[0] || "Stone / Ton");
+      setHasInvoice(tx.hasInvoice || entryKindMeta(resolveEntryKind(tx)).defaultInvoice);
       setDescription(tx.description);
       setAmount(String(tx.amount));
       setPayment(tx.payment);
@@ -128,12 +157,15 @@ export function TransactionEditDialog({
       setParcelled(Boolean(tx.installmentMonthsRemaining));
       setMonths(tx.installmentMonthsRemaining ? String(tx.installmentMonthsRemaining) : "");
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, tx]);
 
   const categories =
     category && !TX_CATEGORIES.includes(category) ? [category, ...TX_CATEGORIES] : TX_CATEGORIES;
   const payments =
     payment && !paymentMethods.includes(payment) ? [payment, ...paymentMethods] : paymentMethods;
+  const accountOptions =
+    account && !accounts.includes(account) ? [account, ...accounts] : accounts;
   const statuses = status && !TX_STATUSES.includes(status) ? [status, ...TX_STATUSES] : TX_STATUSES;
 
   const submit = (e: FormEvent) => {
@@ -164,6 +196,9 @@ export function TransactionEditDialog({
       date,
       type,
       category,
+      entryKind,
+      account,
+      hasInvoice,
       description: description.trim(),
       amount: parsedAmount,
       payment,
@@ -174,12 +209,32 @@ export function TransactionEditDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Editar lançamento</DialogTitle>
-          <DialogDescription>Atualize os dados da movimentação no fluxo de caixa.</DialogDescription>
+          <DialogDescription>Atualize os dados da movimentação no Caixa Diário.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
+          <div>
+            <label className={labelClass} htmlFor="tx-edit-kind">Tipo de lançamento (ME / Simples Nacional)</label>
+            <select
+              id="tx-edit-kind"
+              className={fieldClass}
+              value={entryKind}
+              onChange={(e) => {
+                const next = e.target.value as CashEntryKind;
+                const meta = entryKindMeta(next);
+                setEntryKind(next);
+                setType(meta.type);
+                setCategory(meta.category);
+                setHasInvoice(meta.defaultInvoice);
+              }}
+            >
+              {CASH_ENTRY_KINDS.map((k) => (
+                <option key={k} value={k}>{k}</option>
+              ))}
+            </select>
+          </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className={labelClass} htmlFor="tx-edit-date">Data</label>
@@ -193,15 +248,16 @@ export function TransactionEditDialog({
               />
             </div>
             <div>
-              <label className={labelClass} htmlFor="tx-edit-type">Tipo</label>
+              <label className={labelClass} htmlFor="tx-edit-account">Conta</label>
               <select
-                id="tx-edit-type"
+                id="tx-edit-account"
                 className={fieldClass}
-                value={type}
-                onChange={(e) => setType(e.target.value as Tx["type"])}
+                value={account}
+                onChange={(e) => setAccount(e.target.value)}
               >
-                <option value="Entrada">Entrada</option>
-                <option value="Saída">Saída</option>
+                {accountOptions.map((a) => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
               </select>
             </div>
             <div>
@@ -233,7 +289,7 @@ export function TransactionEditDialog({
             </div>
           </div>
           <div>
-            <label className={labelClass} htmlFor="tx-edit-description">Descrição</label>
+            <label className={labelClass} htmlFor="tx-edit-description">Cliente / Fornecedor / Descrição</label>
             <input
               id="tx-edit-description"
               className={fieldClass}
@@ -243,7 +299,7 @@ export function TransactionEditDialog({
               required
             />
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <label className={labelClass} htmlFor="tx-edit-amount">{parcelled ? "Valor da parcela (R$)" : "Valor (R$)"}</label>
               <input
@@ -257,6 +313,19 @@ export function TransactionEditDialog({
                 onChange={(e) => setAmount(e.target.value)}
                 required
               />
+            </div>
+            <div>
+              <label className={labelClass} htmlFor="tx-edit-invoice">Nota Fiscal?</label>
+              <select
+                id="tx-edit-invoice"
+                className={fieldClass}
+                value={hasInvoice}
+                onChange={(e) => setHasInvoice(e.target.value as InvoiceStatus)}
+              >
+                {INVOICE_STATUSES.map((inv) => (
+                  <option key={inv} value={inv}>{inv}</option>
+                ))}
+              </select>
             </div>
             <div>
               <label className={labelClass} htmlFor="tx-edit-status">Status</label>
@@ -518,6 +587,7 @@ export function StaffDialog({
   const [salary, setSalary] = useState("");
   const [ratePercent, setRatePercent] = useState("");
   const [advance, setAdvance] = useState("0");
+  const [contractStatus, setContractStatus] = useState<"Assinado" | "Pendente">("Pendente");
 
   useEffect(() => {
     if (open) {
@@ -527,12 +597,14 @@ export function StaffDialog({
         setSalary(String(member.salary));
         setRatePercent(String(Number((member.rate * 100).toFixed(2))));
         setAdvance(String(member.advance));
+        setContractStatus(member.contractStatus ?? "Pendente");
       } else {
         setName("");
-        setRole("");
-        setSalary("");
-        setRatePercent("25");
+        setRole("Profissional Parceira");
+        setSalary("0");
+        setRatePercent("60");
         setAdvance("0");
+        setContractStatus("Pendente");
       }
     }
   }, [open, member]);
@@ -568,10 +640,11 @@ export function StaffDialog({
     }
     onSave(member ? member.name : null, {
       name: trimmedName,
-      role: role.trim() || "Profissional",
+      role: role.trim() || "Profissional Parceira",
       salary: parsedSalary,
       rate: parsedRate / 100,
       advance: parsedAdvance,
+      contractStatus,
     });
     onOpenChange(false);
   };
@@ -652,6 +725,18 @@ export function StaffDialog({
                 onChange={(e) => setAdvance(e.target.value)}
               />
             </div>
+          </div>
+          <div>
+            <label className={labelClass} htmlFor="staff-contract">Contrato Lei do Salão-Parceiro</label>
+            <select
+              id="staff-contract"
+              className={fieldClass}
+              value={contractStatus}
+              onChange={(e) => setContractStatus(e.target.value as "Assinado" | "Pendente")}
+            >
+              <option value="Assinado">Assinado (abate base do DAS)</option>
+              <option value="Pendente">Pendente</option>
+            </select>
           </div>
           <DialogFooter className="gap-2">
             <button type="button" className={secondaryBtn} onClick={() => onOpenChange(false)}>
